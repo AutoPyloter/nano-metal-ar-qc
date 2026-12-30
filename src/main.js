@@ -14,6 +14,7 @@ const $ = (id) => document.getElementById(id);
 const els = {
   overlayRoot: $('ar-overlay-root'),
   cameraVideo: $('camera-video'),
+  edgeOverlayCanvas: $('edge-overlay-canvas'),
   viewport: $('viewport'),
   fileInput: $('file-input'),
   btnOpenFile: $('btn-open-file'),
@@ -51,6 +52,11 @@ const els = {
   btnStartIosLidar: $('btn-start-ios-lidar'),
   btnStartCamera: $('btn-start-camera'),
   btnStartAruco: $('btn-start-aruco'),
+  cvControls: $('cv-controls'),
+  btnCvSnap: $('btn-cv-snap'),
+  btnCvVision: $('btn-cv-vision'),
+  btnCvTrack: $('btn-cv-track'),
+  btnGyro: $('btn-gyro'),
   arucoControls: $('aruco-controls'),
   inputMarkerMm: $('input-marker-mm'),
   btnArucoLock: $('btn-aruco-lock'),
@@ -104,6 +110,7 @@ function detectFormat(fileName) {
 }
 
 const engine = new ARViewerEngine(els.viewport, els.cameraVideo, {
+  edgeOverlayCanvas: els.edgeOverlayCanvas,
   onStateChange: (state) => updateUI(state),
 });
 
@@ -120,6 +127,12 @@ function updateUI(state) {
   els.btnStartCamera.disabled = !hasModel;
   els.btnStartAruco.disabled = !hasModel;
   els.btnExitAr.classList.toggle('hidden', state.mode === 'setup');
+  if (els.cvControls) {
+    els.cvControls.classList.toggle('hidden', state.mode !== 'camera');
+    els.btnCvVision.classList.toggle('active', Boolean(state.showEdgeVision));
+    els.btnCvTrack.classList.toggle('active', Boolean(state.continuousEdgeTrack));
+    els.btnGyro.classList.toggle('active', Boolean(state.gyroEnabled));
+  }
   els.arucoControls.classList.toggle('hidden', !(state.mode === 'camera' && state.arucoEnabled));
   els.btnArucoLock.textContent = state.arucoLocked ? 'Kilidi Aç' : 'Pozu Kilitle';
 
@@ -166,7 +179,9 @@ function updateUI(state) {
         els.guideText.textContent = 'ArUco Etiket #0 aranıyor... Etiketi çelik köşesine koyup kameraya gösterin.';
       }
     } else {
-      els.guideText.textContent = 'Canlı Kamera: 1 parmak döndür, 2 parmak ölçekle/kaydır; "2. Tarama" sekmesinden şeffaflık ve ince ayar yapın.';
+      const matchStr = state.edgeMatchPct > 0 ? ` | Kenar Eşleşme: %${state.edgeMatchPct}` : '';
+      const gyroStr = state.gyroEnabled ? ' | Jiroskop AÇIK' : '';
+      els.guideText.textContent = `Canlı Kamera CV: Modeli kabaca çeliğin üstüne getirip "⚡ Kenarlara Oturt (CV)"a basın${matchStr}${gyroStr}`;
     }
   }
 }
@@ -639,11 +654,48 @@ if (els.btnStartIosLidar) {
 els.btnStartCamera.addEventListener('click', async () => {
   try {
     await engine.startCameraAR(false);
-    showToast('Canlı Kamera AR açıldı.', 'success');
+    engine.setShowEdgeVision(true);
+    showToast('Canlı Kamera + Sobel Kenar Tespiti açıldı. Modeli yaklaştırıp "⚡ Kenarlara Oturt"a basın.', 'success');
   } catch (err) {
     showToast(`Kamera açılamadı: ${err instanceof Error ? err.message : err}`, 'error');
   }
 });
+
+if (els.btnCvSnap) {
+  els.btnCvSnap.addEventListener('click', () => {
+    const res = engine.snapModelToCameraEdges();
+    if (res.ok) {
+      showToast(`Kenar eşleştirme tamamlandı — Uyum: %${res.matchPct}`, res.matchPct >= 45 ? 'success' : 'info');
+    }
+  });
+}
+
+if (els.btnCvVision) {
+  els.btnCvVision.addEventListener('click', () => {
+    engine.setShowEdgeVision(!engine.showEdgeVision);
+  });
+}
+
+if (els.btnCvTrack) {
+  els.btnCvTrack.addEventListener('click', () => {
+    engine.setContinuousEdgeTrack(!engine.continuousEdgeTrack);
+    showToast(
+      engine.continuousEdgeTrack ? 'Sürekli Kenar Takibi (CV) AÇILDI.' : 'Sürekli Kenar Takibi kapatıldı.',
+      'info'
+    );
+  });
+}
+
+if (els.btnGyro) {
+  els.btnGyro.addEventListener('click', async () => {
+    try {
+      await engine.setGyroTracking(!engine.gyroEnabled);
+      showToast(engine.gyroEnabled ? 'Jiroskop hareket takibi AÇILDI ✓' : 'Jiroskop kapatıldı.', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  });
+}
 
 els.btnStartAruco.addEventListener('click', async () => {
   try {

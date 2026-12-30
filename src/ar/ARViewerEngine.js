@@ -8,6 +8,7 @@ import {
   computeThreePointAlignment,
 } from './AlignmentMath.js';
 import { ArucoTracker } from './ArucoTracker.js';
+import { EdgeAlignTracker } from './EdgeAlignTracker.js';
 
 const REF_COLORS = [0x22c55e, 0xf59e0b, 0x38bdf8];
 
@@ -36,6 +37,21 @@ export class ARViewerEngine {
     this.arucoLocked = false;
     this.lastArucoDetectTime = 0;
     this.arucoStatus = 'idle';
+
+    // Görüntü İşleme (Sobel + Chamfer 3B->2B Kenar Oturtucu) & Jiroskop Takibi
+    this.edgeTracker = new EdgeAlignTracker();
+    this.edgeOverlayCanvas = callbacks.edgeOverlayCanvas || null;
+    this.showEdgeVision = false;
+    this.continuousEdgeTrack = false;
+    this.lastEdgeProcessTime = 0;
+    this.lastEdgeMatchPct = 0;
+
+    this.gyroEnabled = false;
+    this.gyroBaseQuat = null;
+    this.gyroLatestQuat = new THREE.Quaternion();
+    this.hasGyroSample = false;
+    this.camBaseQuat = new THREE.Quaternion();
+    this.onDeviceOrientation = this.onDeviceOrientation.bind(this);
 
     // Three.js Scene
     this.scene = new THREE.Scene();
@@ -211,6 +227,7 @@ export class ARViewerEngine {
 
     this.rebuildHelpers(this.modelRadius);
     this.applyOverlayAppearance();
+    this.edgeTracker.extractModelSamplePoints(this.modelPivot);
     this.fitCamera();
     this.clearRefPoints();
 
@@ -654,6 +671,9 @@ export class ARViewerEngine {
   }
 
   async stopCameraAR() {
+    this.setGyroTracking(false);
+    this.setShowEdgeVision(false);
+    this.continuousEdgeTrack = false;
     if (this.cameraStream) {
       this.cameraStream.getTracks().forEach((t) => t.stop());
       this.cameraStream = null;
@@ -667,6 +687,89 @@ export class ARViewerEngine {
     if (this.mode === 'camera') {
       this.returnToSetupMode();
     }
+  }
+
+  // ===== GÖRÜNTÜ İŞLEME KENAR OTURTMA & JİROSKOP TAKİBİ =====
+  setShowEdgeVision(show) {
+    this.showEdgeVision = Boolean(show);
+    if (this.edgeOverlayCanvas) {
+      this.edgeOverlayCanvas.classList.toggle('hidden', !this.showEdgeVision);
+      if (!this.showEdgeVision) {
+        const ctx = this.edgeOverlayCanvas.getContext('2d');
+        ctx?.clearRect(0, 0, this.edgeOverlayCanvas.width, this.edgeOverlayCanvas.height);
+      }
+    }
+    this.emitState();
+  }
+
+  setContinuousEdgeTrack(enabled) {
+    this.continuousEdgeTrack = Boolean(enabled);
+    if (this.continuousEdgeTrack && !this.showEdgeVision) {
+      this.setShowEdgeVision(true);
+    }
+    this.emitState();
+  }
+
+  snapModelToCameraEdges() {
+    if (this.mode !== 'camera' || !this.currentModel) {
+      return { ok: false, matchPct: 0 };
+    }
+    this.edgeTracker.processVideoFrame(this.videoEl, this.edgeOverlayCanvas, this.showEdgeVision);
+    const res = this.edgeTracker.optimizeAlignment(this.nudgeGroup, this.modelPivot, this.camera, true);
+    this.lastEdgeMatchPct = res.matchPct;
+    this.emitState();
+    return { ok: true, ...res };
+  }
+
+  async setGyroTracking(enabled) {
+    if (!enabled) {
+      this.gyroEnabled = false;
+      this.gyroBaseQuat = null;
+      window.removeEventListener('deviceorientation', this.onDeviceOrientation);
+      if (this.mode === 'camera' && !this.arucoEnabled) {
+        this.controls.enabled = true;
+      }
+      this.emitState();
+      return true;
+    }
+
+    // iOS 13+ Safari için açık kullanıcı izni gerekir
+    if (
+      typeof DeviceOrientationEvent !== 'undefined' &&
+      typeof DeviceOrientationEvent.requestPermission === 'function'
+    ) {
+      const perm = await DeviceOrientationEvent.requestPermission();
+      if (perm !== 'granted') {
+        throw new Error('Jiroskop sensörü izni verilmedi.');
+      }
+    }
+
+    this.gyroEnabled = true;
+    this.gyroBaseQuat = null;
+    this.hasGyroSample = false;
+    this.camBaseQuat.copy(this.camera.quaternion);
+    this.controls.enabled = false;
+    window.addEventListener('deviceorientation', this.onDeviceOrientation, true);
+    this.emitState();
+    return true;
+  }
+
+  onDeviceOrientation(ev) {
+    if (!this.gyroEnabled || ev.alpha === null || ev.beta === null || ev.gamma === null) return;
+    const alpha = THREE.MathUtils.degToRad(ev.alpha);
+    const beta = THREE.MathUtils.degToRad(ev.beta);
+    const gamma = THREE.MathUtils.degToRad(ev.gamma);
+    const euler = new THREE.Euler(beta, alpha, -gamma, 'YXZ');
+    const q = new THREE.Quaternion().setFromEuler(euler);
+    const screenAdj = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5));
+    q.multiply(screenAdj);
+
+    if (!this.gyroBaseQuat) {
+      this.gyroBaseQuat = q.clone().invert();
+      this.camBaseQuat.copy(this.camera.quaternion);
+    }
+    this.gyroLatestQuat.copy(this.camBaseQuat).multiply(this.gyroBaseQuat.clone().multiply(q));
+    this.hasGyroSample = true;
   }
 
   returnToSetupMode() {
@@ -830,6 +933,10 @@ export class ARViewerEngine {
       arucoEnabled: this.arucoEnabled,
       arucoLocked: this.arucoLocked,
       arucoStatus: this.arucoStatus,
+      showEdgeVision: this.showEdgeVision,
+      continuousEdgeTrack: this.continuousEdgeTrack,
+      edgeMatchPct: this.lastEdgeMatchPct,
+      gyroEnabled: this.gyroEnabled,
       reticleVisible: this.reticle.visible,
       nudgeMm: {
         x: Math.round(this.nudgeGroup.position.x * 1000),
@@ -876,6 +983,20 @@ export class ARViewerEngine {
         }
       }
     } else if (this.mode === 'camera') {
+      if (this.gyroEnabled && this.hasGyroSample) {
+        this.camera.quaternion.slerp(this.gyroLatestQuat, 0.35);
+      }
+
+      if ((this.showEdgeVision || this.continuousEdgeTrack) && time - this.lastEdgeProcessTime > 90) {
+        this.lastEdgeProcessTime = time;
+        this.edgeTracker.processVideoFrame(this.videoEl, this.edgeOverlayCanvas, this.showEdgeVision);
+        if (this.continuousEdgeTrack && this.currentModel) {
+          const r = this.edgeTracker.optimizeAlignment(this.nudgeGroup, this.modelPivot, this.camera, false);
+          this.lastEdgeMatchPct = r.matchPct;
+          this.emitState();
+        }
+      }
+
       if (this.arucoEnabled && !this.arucoLocked && time - this.lastArucoDetectTime > 65) {
         this.lastArucoDetectTime = time;
         const det = this.aruco.detectFromVideo(this.videoEl, this.camera.fov);
@@ -892,7 +1013,7 @@ export class ARViewerEngine {
           this.arucoStatus = 'searching';
           this.emitState();
         }
-      } else if (!this.arucoEnabled) {
+      } else if (!this.arucoEnabled && !this.gyroEnabled) {
         this.controls.update();
       }
     } else {
