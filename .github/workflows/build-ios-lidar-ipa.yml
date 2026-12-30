@@ -1,0 +1,68 @@
+name: Build iOS LiDAR IPA (Nano Metal LiDAR)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios-ipa:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios-lidar
+        run: xcodegen generate
+
+      - name: Build unsigned iOS archive (ARKit + LiDAR)
+        working-directory: ios-lidar
+        run: |
+          xcodebuild clean archive \
+            -project NanoMetalLiDAR.xcodeproj \
+            -scheme NanoMetalLiDAR \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "$PWD/build/NanoMetalLiDAR.xcarchive" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Package unsigned IPA
+        working-directory: ios-lidar
+        run: |
+          mkdir -p "$PWD/build/Payload"
+          cp -R "$PWD/build/NanoMetalLiDAR.xcarchive/Products/Applications/NanoMetalLiDAR.app" "$PWD/build/Payload/"
+          cd "$PWD/build"
+          zip -r "NanoMetalLiDAR.ipa" Payload
+          ls -lh NanoMetalLiDAR.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NanoMetalLiDAR-IPA
+          path: ios-lidar/build/NanoMetalLiDAR.ipa
+
+      - name: Publish NanoMetalLiDAR.ipa to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$TAG" != v* ]]; then
+            TAG="v1.0.0"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" ios-lidar/build/NanoMetalLiDAR.ipa --clobber
+          else
+            gh release create "$TAG" ios-lidar/build/NanoMetalLiDAR.ipa \
+              --title "Nano Metal AR QC $TAG" \
+              --notes "Native iOS ARKit + LiDAR uygulaması (NanoMetalLiDAR.ipa) — Sideloadly / AltStore ile Windows'tan iPhone'a kurulabilir."
+          fi
