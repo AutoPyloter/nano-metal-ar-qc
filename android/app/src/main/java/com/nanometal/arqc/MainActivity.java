@@ -213,5 +213,60 @@ public class MainActivity extends BridgeActivity {
                 pendingFileSize = 0;
             }
         }
+
+        private FileOutputStream glbOutStream = null;
+        private File glbOutFile = null;
+
+        @JavascriptInterface
+        public boolean hasNativeARCore() {
+            return true;
+        }
+
+        @JavascriptInterface
+        public boolean beginGlbTransfer() {
+            try {
+                if (glbOutStream != null) {
+                    try { glbOutStream.close(); } catch (Exception ignored) {}
+                }
+                glbOutFile = new File(getCacheDir(), "ar_active_model.glb");
+                glbOutStream = new FileOutputStream(glbOutFile, false);
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean appendGlbChunk(String base64Chunk) {
+            try {
+                if (glbOutStream == null || base64Chunk == null) return false;
+                byte[] bytes = Base64.decode(base64Chunk, Base64.DEFAULT);
+                glbOutStream.write(bytes);
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public void launchNativeAR(String pozName) {
+            try {
+                if (glbOutStream != null) {
+                    glbOutStream.flush();
+                    glbOutStream.close();
+                    glbOutStream = null;
+                }
+            } catch (Exception ignored) {}
+
+            if (glbOutFile == null || !glbOutFile.exists()) return;
+            final String path = glbOutFile.getAbsolutePath();
+            final String label = pozName != null ? pozName : "Model";
+            runOnUiThread(() -> {
+                Intent i = new Intent(MainActivity.this, NativeARActivity.class);
+                i.putExtra(NativeARActivity.EXTRA_GLB_PATH, path);
+                i.putExtra(NativeARActivity.EXTRA_POZ_NAME, label);
+                startActivity(i);
+            });
+        }
     }
 }

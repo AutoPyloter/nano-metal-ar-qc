@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { SnapEngine } from './SnapEngine.js';
 import {
   computeTwoPointAlignment,
@@ -680,6 +681,26 @@ export class ARViewerEngine {
   resetNudge() {
     this.nudgeGroup.position.set(0, 0, 0);
     this.nudgeGroup.rotation.set(0, 0, 0);
+  }
+
+  /**
+   * Yüklü modeli Native Android ARCore aktivitesine aktarmak için 1:1 metre .GLB ArrayBuffer üretir.
+   */
+  async exportActiveGlbBuffer() {
+    if (!this.currentModel) return null;
+    const exportRoot = new THREE.Group();
+    exportRoot.name = this.currentModel.group.name || 'Model';
+    this.modelPivot.updateMatrixWorld(true);
+    this.currentModel.group.traverse((obj) => {
+      if (!obj.isMesh || obj.userData.isEdgeOverlay || !obj.visible) return;
+      const mat = new THREE.MeshStandardMaterial({ color: 0x64748b });
+      const cloned = new THREE.Mesh(obj.geometry, mat);
+      obj.updateMatrixWorld(true);
+      cloned.applyMatrix4(obj.matrixWorld);
+      exportRoot.add(cloned);
+    });
+    const exporter = new GLTFExporter();
+    return exporter.parseAsync(exportRoot, { binary: true });
   }
 
   // ===== KANIT FOTOĞRAFI (KAMERA + 3B AR + DAMGA) =====

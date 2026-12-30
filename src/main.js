@@ -65,6 +65,9 @@ const els = {
 };
 
 let webxrSupported = false;
+const hasNativeARCore = () => Boolean(window.NanoMetalNative && typeof window.NanoMetalNative.hasNativeARCore === 'function' && window.NanoMetalNative.hasNativeARCore());
+let lastLoadedGlbBuffer = null;
+let lastLoadedModelName = 'Model';
 let nudgeStepMm = 1;
 const qcHistory = [];
 let currentProject = null; // { projectName, zipFileName, items }
@@ -111,7 +114,7 @@ function updateUI(state) {
     ? `Seçiliyor... (${state.modelRefCount}/${state.maxRefPoints})`
     : `Nokta Seç (${state.modelRefCount}/${state.maxRefPoints})`;
 
-  els.btnStartWebxr.disabled = !hasModel || !webxrSupported || state.modelRefCount < 2;
+  els.btnStartWebxr.disabled = !hasModel || (!hasNativeARCore() && (!webxrSupported || state.modelRefCount < 2));
   els.btnStartCamera.disabled = !hasModel;
   els.btnStartAruco.disabled = !hasModel;
   els.btnExitAr.classList.toggle('hidden', state.mode === 'setup');
@@ -173,11 +176,14 @@ async function loadFromBuffer(buffer, fileName) {
   setLoading(true, `${fileName} yükleniyor...`, '3B geometri hazırlanıyor...');
   try {
     let modelData;
+    lastLoadedGlbBuffer = null;
+    lastLoadedModelName = fileName.replace(/\.[^.]+$/, '');
     if (format === 'ifc') {
       modelData = await loadIfcModel(buffer, fileName, {
         onProgress: (m) => setLoading(true, `${fileName} yükleniyor...`, m),
       });
     } else if (format === 'glb') {
+      lastLoadedGlbBuffer = buffer.slice(0);
       modelData = await loadGlbModel(buffer, fileName);
     } else {
       modelData = await loadCadModel(buffer, fileName, format, {
@@ -381,6 +387,8 @@ async function selectProjectPoz(item) {
   renderPozList();
 
   if (item.isDemoSteel) {
+    lastLoadedGlbBuffer = null;
+    lastLoadedModelName = item.pozName;
     const sample = buildSampleSteelAssembly();
     const info = engine.setModel(sample, 'y');
     els.modelBadge.textContent = `${item.pozName} (300×615×300 mm)`;
@@ -399,15 +407,59 @@ async function selectProjectPoz(item) {
     await loadFromBuffer(buf, item.fileName);
   }
 
-  // Poz seçilince otomatik AR kamera + ArUco eşleşmeyi başlat
+  // Poz seçilince otomatik AR başlat (Android APK'da GERÇEK Native Google ARCore 6DoF!)
   if (els.chkAutoAr.checked) {
-    try {
-      engine.aruco.setMarkerSizeMm(Number(els.inputMarkerMm.value) || 100);
-      await engine.startCameraAR(true);
-      showToast(`${item.pozName} için AR Kamera + Oto Eşleşme başlatıldı.`, 'success');
-    } catch {
-      showToast('Model 3B olarak açıldı (kamera izni/donanımı yoksa 3B inceleyebilirsiniz).', 'info');
+    if (hasNativeARCore()) {
+      await launchNativeARCoreWithCurrentModel(item.pozName);
+    } else {
+      try {
+        engine.aruco.setMarkerSizeMm(Number(els.inputMarkerMm.value) || 100);
+        await engine.startCameraAR(true);
+        showToast(`${item.pozName} için AR Kamera başlatıldı.`, 'success');
+      } catch {
+        showToast('Model 3B olarak açıldı.', 'info');
+      }
     }
+  }
+}
+
+function uint8ToBase64(bytes) {
+  let bin = '';
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+  }
+  return btoa(bin);
+}
+
+async function launchNativeARCoreWithCurrentModel(label = lastLoadedModelName) {
+  const bridge = window.NanoMetalNative;
+  if (!bridge || !hasNativeARCore()) return false;
+
+  setLoading(true, 'Native ARCore 6DoF hazırlanıyor...', '3B model GPU için aktarılıyor...');
+  try {
+    let glbBuf = lastLoadedGlbBuffer;
+    if (!glbBuf) {
+      glbBuf = await engine.exportActiveGlbBuffer();
+    }
+    if (!glbBuf || glbBuf.byteLength === 0) {
+      throw new Error('3B model aktarılamadı.');
+    }
+
+    bridge.beginGlbTransfer();
+    const u8 = new Uint8Array(glbBuf);
+    const CHUNK = 512 * 1024;
+    for (let off = 0; off < u8.length; off += CHUNK) {
+      const slice = u8.subarray(off, Math.min(off + CHUNK, u8.length));
+      bridge.appendGlbChunk(uint8ToBase64(slice));
+    }
+    setLoading(false);
+    bridge.launchNativeAR(label || 'Model');
+    return true;
+  } catch (err) {
+    setLoading(false);
+    showToast(`Native ARCore başlatılamadı: ${err instanceof Error ? err.message : err}`, 'error');
+    return false;
   }
 }
 
@@ -531,6 +583,10 @@ els.btnClearRefs.addEventListener('click', () => {
 
 // AR Başlatma Butonları
 els.btnStartWebxr.addEventListener('click', async () => {
+  if (hasNativeARCore()) {
+    await launchNativeARCoreWithCurrentModel(lastLoadedModelName);
+    return;
+  }
   try {
     await engine.startWebXR(els.overlayRoot);
     showToast('ARCore WebXR başlatıldı. Referans noktalarını işaretleyin.', 'success');
@@ -665,14 +721,19 @@ async function handleQcCapture(verdict) {
 els.btnQcOk.addEventListener('click', () => handleQcCapture('UYGUN'));
 els.btnQcNok.addEventListener('click', () => handleQcCapture('HATALI'));
 
-// WebXR desteği kontrolü
-engine.isWebXRSupported().then((supported) => {
-  webxrSupported = supported;
-  els.webxrSupportHint.textContent = supported
-    ? 'ARCore Hazır ✓'
-    : 'Sadece Android Chrome';
+// WebXR / Native ARCore desteği kontrolü
+if (hasNativeARCore()) {
+  els.webxrSupportHint.textContent = 'Native ARCore 6DoF ✓';
   engine.emitState();
-});
+} else {
+  engine.isWebXRSupported().then((supported) => {
+    webxrSupported = supported;
+    els.webxrSupportHint.textContent = supported
+      ? 'ARCore Hazır ✓'
+      : 'Sadece Android Chrome / APK';
+    engine.emitState();
+  });
+}
 
 // Çevrimdışı PWA Service Worker
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost')) {
