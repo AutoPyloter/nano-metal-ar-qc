@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#0f141d" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Nano Metal AR" />
+    <title>Nano Metal AR QC — Çelik İmalat AR Kontrol</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/png" href="./nano-metal-logo.png" />
+    <link rel="apple-touch-icon" href="./nano-metal-logo.png" />
+    <link rel="stylesheet" href="/src/style.css" />
+    <!-- ArUco & POSIT 6DoF (js-aruco2) -->
+    <script src="./vendor/aruco/cv.js"></script>
+    <script src="./vendor/aruco/aruco.js"></script>
+    <script src="./vendor/aruco/svd.js"></script>
+    <script src="./vendor/aruco/posit1.js"></script>
+  </head>
+  <body>
+    <div id="ar-overlay-root" class="app-shell">
+      <!-- Canlı Kamera Video Katmanı (Arka Plan) -->
+      <video id="camera-video" class="camera-video hidden" playsinline autoplay muted></video>
+
+      <!-- 3B WebGL / WebXR Katmanı -->
+      <div id="viewport" class="viewport"></div>
+
+      <!-- Üst HUD Çubuğu -->
+      <header class="topbar">
+        <div class="brand">
+          <img src="./nano-metal-logo.png" alt="Nano Metal" class="brand-logo" />
+          <div class="brand-info">
+            <span class="brand-title">Nano Metal AR QC</span>
+            <span id="model-badge" class="model-badge">Model yok</span>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <input type="file" id="file-input" hidden />
+          <button id="btn-open-file" class="btn btn-primary" title="Tekla .ZIP paketi veya .IFC / .STEP dosyası aç">Proje / ZIP Aç</button>
+          <button id="btn-project-list" class="btn btn-secondary hidden" title="Projedeki Asemble ve Part poz listesini aç">Pozlar</button>
+          <button id="btn-load-steel" class="btn btn-secondary" title="Örnek Tekla Asemble/Part proje paketini aç">Örnek Proje</button>
+          <button id="btn-aruco-svg" class="btn btn-secondary" title="Yazdırılabilir 100x100 mm ArUco etiketi indir">Etiket</button>
+          <button id="btn-exit-ar" class="btn btn-danger hidden">AR Kapat</button>
+        </div>
+      </header>
+
+      <!-- Tekla ZIP Proje / Poz Listesi Çekmecesi -->
+      <aside id="project-drawer" class="project-drawer hidden">
+        <div class="drawer-header">
+          <div>
+            <strong id="project-title">Tekla Proje Paketi</strong>
+            <div id="project-progress" class="project-progress">0 / 0 kontrol edildi</div>
+          </div>
+          <button id="btn-close-drawer" class="btn btn-sm btn-secondary">✕</button>
+        </div>
+
+        <div class="drawer-filters">
+          <div class="segmented" style="width:100%">
+            <button class="seg-btn active" data-poz-cat="all" style="flex:1">Tümü</button>
+            <button class="seg-btn" data-poz-cat="assembly" style="flex:1">Asemble</button>
+            <button class="seg-btn" data-poz-cat="part" style="flex:1">Parça (Part)</button>
+          </div>
+          <input type="text" id="poz-search" class="qc-input" placeholder="Poz veya klasör ara (ör. K1, PL15)..." />
+          <label class="auto-ar-toggle">
+            <input type="checkbox" id="chk-auto-ar" checked />
+            <span>Poz seçilince AR kamerayı & oto eşleşmeyi otomatik başlat</span>
+          </label>
+        </div>
+
+        <div id="poz-list" class="poz-list"></div>
+      </aside>
+
+      <!-- Durum / Yönlendirme Bandı -->
+      <div id="guide-banner" class="guide-banner">
+        <span id="guide-text">Başlamak için bir IFC / STEP / GLB modeli açın veya "Örnek Çelik" yükleyin.</span>
+      </div>
+
+      <!-- WebXR Dünya Noktası İşaretleme Büyük Başparmak Butonu -->
+      <button id="btn-xr-place" class="xr-place-btn hidden">
+        ◎ Noktayı İşaretle (<span id="xr-place-label">W1</span>)
+      </button>
+
+      <!-- Yükleniyor Göstergesi -->
+      <div id="loading-overlay" class="loading-overlay hidden">
+        <div class="loading-card">
+          <div class="spinner"></div>
+          <div id="loading-title" class="loading-title">Yükleniyor...</div>
+          <div id="loading-detail" class="loading-detail">Lütfen bekleyin</div>
+        </div>
+      </div>
+
+      <!-- Alt Kontrol Paneli (Sekmeli) -->
+      <section id="control-dock" class="control-dock">
+        <div class="dock-tabs">
+          <button class="dock-tab active" data-tab="align">1. Hizala (Snap)</button>
+          <button class="dock-tab" data-tab="scan">2. Tarama (X-Ray)</button>
+          <button class="dock-tab" data-tab="qc">3. Rapor (QC)</button>
+          <button id="btn-dock-toggle" class="dock-collapse" title="Paneli küçült / aç">▾</button>
+        </div>
+
+        <div id="dock-body" class="dock-body">
+          <!-- Sekme 1: Hizalama -->
+          <div class="tab-pane active" data-pane="align">
+            <div class="row-between">
+              <div class="segmented">
+                <button class="seg-btn active" data-ref-count="2">2 Nokta</button>
+                <button class="seg-btn" data-ref-count="3">3 Nokta</button>
+              </div>
+              <div class="row-gap">
+                <button id="btn-pick-refs" class="btn btn-sm btn-accent" disabled>Nokta Seç (0/2)</button>
+                <button id="btn-clear-refs" class="btn btn-sm btn-secondary" disabled>Temizle</button>
+              </div>
+            </div>
+
+            <div class="ar-launch-grid">
+              <button id="btn-start-webxr" class="btn btn-ar-primary" disabled>
+                <span>ARCore (WebXR) Başlat</span>
+                <small id="webxr-support-hint">Kontrol ediliyor...</small>
+              </button>
+              <button id="btn-start-camera" class="btn btn-ar-secondary" disabled>
+                <span>Canlı Kamera AR</span>
+                <small>iOS / Android Evrensel</small>
+              </button>
+              <button id="btn-start-aruco" class="btn btn-ar-accent" disabled>
+                <span>ArUco Otomatik Snap</span>
+                <small>Etiket #0 (100 mm)</small>
+              </button>
+            </div>
+
+            <div id="aruco-controls" class="row-between hidden">
+              <label class="inline-label">
+                Etiket (mm):
+                <input type="number" id="input-marker-mm" class="mini-input" value="100" min="30" max="400" step="10" />
+              </label>
+              <button id="btn-aruco-lock" class="btn btn-sm btn-secondary">Pozu Kilitle</button>
+            </div>
+          </div>
+
+          <!-- Sekme 2: Tarama / X-Ray / İnce Ayar -->
+          <div class="tab-pane" data-pane="scan">
+            <label class="slider-row">
+              <span>Şeffaflık</span>
+              <input type="range" id="slider-opacity" min="5" max="100" value="55" />
+              <span id="opacity-val">55%</span>
+            </label>
+
+            <div class="style-chips">
+              <button class="chip active" data-style="neon-green">Neon Yeşil</button>
+              <button class="chip" data-style="magenta">Magenta</button>
+              <button class="chip" data-style="wireframe">Tel Kafes</button>
+              <button class="chip" data-style="original">Orijinal</button>
+            </div>
+
+            <div class="nudge-box">
+              <div class="row-between">
+                <span class="nudge-title">Milimetrik İnce Ayar (<span id="nudge-readout">0, 0, 0 mm | 0°</span>)</span>
+                <div class="segmented">
+                  <button class="seg-btn active" data-nudge-step="1">1 mm</button>
+                  <button class="seg-btn" data-nudge-step="5">5 mm</button>
+                </div>
+              </div>
+              <div class="nudge-grid">
+                <button class="nudge-btn" data-nudge="x,-1">X −</button>
+                <button class="nudge-btn" data-nudge="x,1">X +</button>
+                <button class="nudge-btn" data-nudge="y,-1">Y −</button>
+                <button class="nudge-btn" data-nudge="y,1">Y +</button>
+                <button class="nudge-btn" data-nudge="z,-1">Z −</button>
+                <button class="nudge-btn" data-nudge="z,1">Z +</button>
+                <button class="nudge-btn" data-nudge="r,-0.5">⟲ −0.5°</button>
+                <button class="nudge-btn" data-nudge="r,0.5">⟳ +0.5°</button>
+                <button id="btn-nudge-reset" class="nudge-btn nudge-reset">Sıfırla</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sekme 3: QC Rapor & Kanıt Fotoğrafı -->
+          <div class="tab-pane" data-pane="qc">
+            <input
+              type="text"
+              id="qc-note"
+              class="qc-input"
+              placeholder="İmalat notu (ör. PL15 taban plakası 4xØ22 kontrol)..."
+            />
+            <div class="qc-buttons">
+              <button id="btn-qc-ok" class="btn btn-ok" disabled>✓ UYGUN — Fotoğraf Al</button>
+              <button id="btn-qc-nok" class="btn btn-nok" disabled>✕ HATALI — Fotoğraf Al</button>
+            </div>
+            <div id="qc-log" class="qc-log">Henüz kontrol kaydı alınmadı.</div>
+          </div>
+        </div>
+      </section>
+
+      <div id="toast-container" class="toast-container"></div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

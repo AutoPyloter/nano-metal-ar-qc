@@ -1,0 +1,26 @@
+{
+  "name": "Nano Metal AR QC — Çelik İmalat Kontrol",
+  "short_name": "Nano Metal AR",
+  "description": "WebXR (ARCore), ArUco & 2/3-Nokta Snap ile çelik imalat 3B AR kalite kontrol uygulaması.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0f141d",
+  "theme_color": "#0f141d",
+  "lang": "tr",
+  "icons": [
+    {
+      "src": "./nano-metal-logo.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./nano-metal-logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
