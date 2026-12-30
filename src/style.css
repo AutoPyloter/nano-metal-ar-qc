@@ -674,3 +674,118 @@ body,
   gap: 5px;
   flex-shrink: 0;
 }
+
+/* Tekla Document Manager Ek Kontrolleri */
+.dm-cat-bar,
+.dm-status-bar {
+  display: flex;
+  gap: 5px;
+}
+
+.dm-pill {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 6px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--elevated);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.dm-pill span {
+  background: rgba(15, 23, 42, 0.7);
+  padding: 1px 5px;
+  border-radius: 999px;
+  font-size: 10px;
+}
+
+.dm-pill.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+
+.dm-status-btn {
+  flex: 1;
+  padding: 4px 4px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.dm-status-btn.active {
+  border-color: var(--neon);
+  color: var(--neon);
+  background: rgba(0, 255, 136, 0.12);
+}
+
+.dm-search-row {
+  display: flex;
+  gap: 6px;
+}
+
+.dm-controls-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.dm-select-wrap {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.dm-select {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: #0b1018;
+  color: var(--text);
+  font-size: 11px;
+}
+
+.poz-group-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px;
+  margin-top: 4px;
+  border-radius: 7px;
+  background: rgba(30, 41, 59, 0.78);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  font-weight: 700;
+  color: #e2e8f0;
+  cursor: pointer;
+  user-select: none;
+}
+
+.poz-group-stats {
+  font-size: 10.5px;
+  color: var(--neon);
+  font-weight: 600;
+}
+
+.poz-rev {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(245, 158, 11, 0.2);
+  color: #fcd34d;
+  font-size: 10px;
+  font-weight: 700;
+}

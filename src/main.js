@@ -2,7 +2,12 @@ import { ARViewerEngine } from './ar/ARViewerEngine.js';
 import { loadCadModel } from './loaders/cadLoader.js';
 import { loadIfcModel } from './loaders/ifcLoader.js';
 import { loadGlbModel, buildSampleSteelAssembly } from './loaders/glbLoader.js';
-import { loadTeklaProjectZip, buildDemoTeklaProject } from './loaders/projectZipLoader.js';
+import {
+  loadTeklaProjectZip,
+  buildDemoTeklaProject,
+  matchesTeklaQuery,
+  formatFileSize,
+} from './loaders/projectZipLoader.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -19,8 +24,15 @@ const els = {
   projectDrawer: $('project-drawer'),
   projectTitle: $('project-title'),
   projectProgress: $('project-progress'),
+  btnExportQcCsv: $('btn-export-qc-csv'),
   btnCloseDrawer: $('btn-close-drawer'),
+  cntAll: $('cnt-all'),
+  cntAssembly: $('cnt-assembly'),
+  cntPart: $('cnt-part'),
   pozSearch: $('poz-search'),
+  btnClearSearch: $('btn-clear-search'),
+  selGroupBy: $('sel-group-by'),
+  selSortBy: $('sel-sort-by'),
   chkAutoAr: $('chk-auto-ar'),
   pozList: $('poz-list'),
   modelBadge: $('model-badge'),
@@ -58,6 +70,10 @@ const qcHistory = [];
 let currentProject = null; // { projectName, zipFileName, items }
 let activePozId = null;
 let pozCategoryFilter = 'all';
+let pozStatusFilter = 'all';
+let pozGroupBy = 'prefix';
+let pozSortBy = 'name-asc';
+const collapsedGroups = new Set();
 
 function showToast(msg, type = 'info') {
   const el = document.createElement('div');
@@ -216,39 +232,98 @@ function openProjectPackage(project) {
 
 function renderPozList() {
   if (!currentProject) return;
-  const query = (els.pozSearch.value || '').trim().toLowerCase();
-  const checkedCount = currentProject.items.filter((i) => i.status !== 'pending').length;
-  els.projectProgress.textContent = `${checkedCount} / ${currentProject.items.length} poz kontrol edildi`;
+  const query = (els.pozSearch.value || '').trim();
+  els.btnClearSearch.classList.toggle('hidden', query.length === 0);
 
-  const filtered = currentProject.items.filter((it) => {
+  const allItems = currentProject.items;
+  const checkedCount = allItems.filter((i) => i.status !== 'pending').length;
+  const okCount = allItems.filter((i) => i.status === 'ok').length;
+  const nokCount = allItems.filter((i) => i.status === 'nok').length;
+  els.projectProgress.textContent = `${checkedCount}/${allItems.length} kontrol (✓${okCount} · ✕${nokCount})`;
+
+  els.cntAll.textContent = String(allItems.length);
+  els.cntAssembly.textContent = String(allItems.filter((i) => i.category === 'assembly').length);
+  els.cntPart.textContent = String(allItems.filter((i) => i.category === 'part').length);
+
+  const filtered = allItems.filter((it) => {
     if (pozCategoryFilter !== 'all' && it.category !== pozCategoryFilter) return false;
-    if (!query) return true;
-    return `${it.pozName} ${it.folder} ${it.fileName}`.toLowerCase().includes(query);
+    if (pozStatusFilter !== 'all' && it.status !== pozStatusFilter) return false;
+    return matchesTeklaQuery(it, query);
+  });
+
+  // Natural Tekla sıralaması (K2 < K10)
+  const statusRank = { nok: 0, pending: 1, ok: 2 };
+  filtered.sort((a, b) => {
+    if (pozSortBy === 'name-desc') {
+      return b.pozName.localeCompare(a.pozName, 'tr', { numeric: true });
+    }
+    if (pozSortBy === 'status') {
+      const d = (statusRank[a.status] ?? 1) - (statusRank[b.status] ?? 1);
+      return d !== 0 ? d : a.pozName.localeCompare(b.pozName, 'tr', { numeric: true });
+    }
+    if (pozSortBy === 'rev') {
+      return b.revision.localeCompare(a.revision, 'tr', { numeric: true });
+    }
+    if (pozSortBy === 'size') {
+      return (b.sizeBytes || 0) - (a.sizeBytes || 0);
+    }
+    return a.pozName.localeCompare(b.pozName, 'tr', { numeric: true });
   });
 
   if (filtered.length === 0) {
-    els.pozList.innerHTML = '<div style="padding:16px;color:var(--muted);text-align:center">Eşleşen poz bulunamadı.</div>';
+    els.pozList.innerHTML =
+      '<div style="padding:18px;color:var(--muted);text-align:center">Aramayla eşleşen poz bulunamadı.<br/><small>İpucu: K*, PL15*, Rev1 gibi arayabilirsiniz.</small></div>';
     return;
   }
 
-  const byFolder = new Map();
+  const getGroupKey = (it) => {
+    if (pozGroupBy === 'none') return null;
+    if (pozGroupBy === 'prefix') return `${it.prefix} Grubu`;
+    if (pozGroupBy === 'folder') return it.folder;
+    if (pozGroupBy === 'category') {
+      return it.category === 'assembly' ? 'Asemble (Assembly)' : it.category === 'part' ? 'Parça (Part)' : 'Diğer Modeller';
+    }
+    if (pozGroupBy === 'status') {
+      return it.status === 'nok' ? '✕ Hatalı Pozlar' : it.status === 'ok' ? '✓ Uygun Pozlar' : '○ Bekleyen Pozlar';
+    }
+    return it.folder;
+  };
+
+  const groups = new Map();
   for (const it of filtered) {
-    if (!byFolder.has(it.folder)) byFolder.set(it.folder, []);
-    byFolder.get(it.folder).push(it);
+    const gKey = getGroupKey(it) || '__flat__';
+    if (!groups.has(gKey)) groups.set(gKey, []);
+    groups.get(gKey).push(it);
   }
 
   els.pozList.innerHTML = '';
-  for (const [folder, list] of byFolder.entries()) {
-    const hdr = document.createElement('div');
-    hdr.className = 'poz-folder-title';
-    hdr.textContent = folder;
-    els.pozList.appendChild(hdr);
+  for (const [gKey, list] of groups.entries()) {
+    const isCollapsed = gKey !== '__flat__' && !query && collapsedGroups.has(gKey);
+
+    if (gKey !== '__flat__') {
+      const doneInGroup = list.filter((x) => x.status !== 'pending').length;
+      const hdr = document.createElement('div');
+      hdr.className = 'poz-group-hdr';
+      hdr.innerHTML = `
+        <span>${isCollapsed ? '▸' : '▾'} ${gKey}</span>
+        <span class="poz-group-stats">${doneInGroup}/${list.length}</span>
+      `;
+      hdr.addEventListener('click', () => {
+        if (collapsedGroups.has(gKey)) collapsedGroups.delete(gKey);
+        else collapsedGroups.add(gKey);
+        renderPozList();
+      });
+      els.pozList.appendChild(hdr);
+    }
+
+    if (isCollapsed) continue;
 
     for (const it of list) {
       const card = document.createElement('div');
       card.className = `poz-card${it.id === activePozId ? ' active' : ''}`;
 
       const catLabel = it.category === 'assembly' ? 'Asemble' : it.category === 'part' ? 'Part' : 'Model';
+      const revHtml = it.revision && it.revision !== '—' ? `<span class="poz-rev">${it.revision}</span>` : '';
       const statusHtml =
         it.status === 'ok'
           ? '<span class="poz-pill ok">✓ Uygun</span>'
@@ -261,7 +336,9 @@ function renderPozList() {
           <div class="poz-name">${it.pozName}</div>
           <div class="poz-meta">
             <span class="poz-pill ${it.category}">${catLabel}</span>
+            ${revHtml}
             <span>.${it.ext.toUpperCase()}</span>
+            <span>${formatFileSize(it.sizeBytes)}</span>
             ${statusHtml}
           </div>
         </div>
@@ -272,7 +349,8 @@ function renderPozList() {
       if (it.hasDrawing && it.getDrawingBlob) {
         const drwBtn = document.createElement('button');
         drwBtn.className = 'btn btn-sm btn-secondary';
-        drwBtn.textContent = 'Pafta';
+        drwBtn.textContent = 'PDF';
+        drwBtn.title = `Paftayı aç: ${it.drawingName}`;
         drwBtn.addEventListener('click', async (ev) => {
           ev.stopPropagation();
           const blob = await it.getDrawingBlob();
@@ -284,7 +362,7 @@ function renderPozList() {
 
       const arBtn = document.createElement('button');
       arBtn.className = 'btn btn-sm btn-accent';
-      arBtn.textContent = 'AR Seç';
+      arBtn.textContent = 'AR';
       arBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
         selectProjectPoz(it);
@@ -346,6 +424,10 @@ els.btnCloseDrawer.addEventListener('click', () => {
   els.projectDrawer.classList.add('hidden');
 });
 els.pozSearch.addEventListener('input', () => renderPozList());
+els.btnClearSearch.addEventListener('click', () => {
+  els.pozSearch.value = '';
+  renderPozList();
+});
 document.querySelectorAll('[data-poz-cat]').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('[data-poz-cat]').forEach((b) => b.classList.remove('active'));
@@ -353,6 +435,46 @@ document.querySelectorAll('[data-poz-cat]').forEach((btn) => {
     pozCategoryFilter = btn.getAttribute('data-poz-cat') || 'all';
     renderPozList();
   });
+});
+document.querySelectorAll('[data-poz-status]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('[data-poz-status]').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    pozStatusFilter = btn.getAttribute('data-poz-status') || 'all';
+    renderPozList();
+  });
+});
+els.selGroupBy.addEventListener('change', (e) => {
+  pozGroupBy = e.target.value;
+  collapsedGroups.clear();
+  renderPozList();
+});
+els.selSortBy.addEventListener('change', (e) => {
+  pozSortBy = e.target.value;
+  renderPozList();
+});
+els.btnExportQcCsv.addEventListener('click', () => {
+  if (!currentProject) return;
+  const header = ['Poz No', 'Onek', 'Tip', 'Revizyon', 'Klasor', 'Format', 'Durum', 'Not'];
+  const rows = currentProject.items.map((it) => [
+    it.pozName,
+    it.prefix,
+    it.category === 'assembly' ? 'Asemble' : it.category === 'part' ? 'Part' : 'Model',
+    it.revision,
+    it.folder,
+    it.ext.toUpperCase(),
+    it.status === 'ok' ? 'UYGUN' : it.status === 'nok' ? 'HATALI' : 'BEKLIYOR',
+    (it.note || '').replaceAll('"', '""'),
+  ]);
+  const csv = '\uFEFF' + [header, ...rows].map((r) => r.map((v) => `"${v}"`).join(';')).join('\r\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${currentProject.projectName}-QC-Rapor.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  showToast('QC kontrol raporu CSV olarak indirildi.', 'success');
 });
 
 // Yazdırılabilir ArUco SVG Etiketi İndir
