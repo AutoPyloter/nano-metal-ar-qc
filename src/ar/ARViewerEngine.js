@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
+import { USDZExporter } from 'three/examples/jsm/exporters/USDZExporter.js';
 import { SnapEngine } from './SnapEngine.js';
 import {
   computeTwoPointAlignment,
@@ -472,14 +473,15 @@ export class ARViewerEngine {
 
   async startWebXR(domOverlayRoot) {
     if (!this.currentModel) throw new Error('Önce bir 3B model yükleyin.');
-    if (this.modelRefPoints.length < 2) {
-      throw new Error('AR hizalama için önce model üzerinde en az 2 referans noktası (M1, M2) seçin.');
-    }
 
     await this.stopCameraAR();
     const sessionInit = {
       requiredFeatures: ['hit-test'],
-      optionalFeatures: ['dom-overlay'],
+      optionalFeatures: ['dom-overlay', 'anchors', 'depth-sensing'],
+      depthSensing: {
+        usagePreference: ['cpu-optimized', 'gpu-optimized'],
+        dataFormatPreference: ['luminance-alpha', 'float32'],
+      },
     };
     if (domOverlayRoot) {
       sessionInit.domOverlay = { root: domOverlayRoot };
@@ -497,7 +499,7 @@ export class ARViewerEngine {
     this.worldRefPoints = [];
     this.isAligned = false;
     this.lastAlignInfo = null;
-    this.arRoot.visible = false; // Noktalar eşlenince görünür olacak
+    this.arRoot.visible = false; // Nokta(lar) işaretlenince görünür olacak
     this.rebuildWorldMarkers();
 
     this.renderer.xr.setReferenceSpaceType('local');
@@ -517,6 +519,21 @@ export class ARViewerEngine {
   placeWebXRWorldPoint() {
     if (this.mode !== 'webxr' || !this.reticle.visible) return false;
     const pt = new THREE.Vector3().setFromMatrixPosition(this.reticle.matrix);
+
+    // Modelde referans noktasi secilmediyse: 1-Tikla Aninda Yerlestir (ARCore 6DoF)
+    if (this.modelRefPoints.length < 2) {
+      const quat = new THREE.Quaternion().setFromRotationMatrix(this.reticle.matrix);
+      this.arRoot.position.copy(pt);
+      this.arRoot.quaternion.copy(quat);
+      this.resetNudge();
+      this.arRoot.visible = true;
+      this.isAligned = true;
+      this.lastAlignInfo = null;
+      this.worldRefPoints = [pt];
+      this.rebuildWorldMarkers();
+      this.emitState();
+      return true;
+    }
 
     if (this.worldRefPoints.length >= this.modelRefPoints.length) {
       this.worldRefPoints = [];
@@ -701,6 +718,47 @@ export class ARViewerEngine {
     });
     const exporter = new GLTFExporter();
     return exporter.parseAsync(exportRoot, { binary: true });
+  }
+
+  /**
+   * iPhone / iPad Safari (Apple ARKit + LiDAR) AR Quick Look için 1:1 metre .USDZ üretir.
+   * Seçili Neon Yeşil / Magenta / Orijinal rengi ve şeffaflığı korur.
+   */
+  async exportActiveUsdzBlob() {
+    if (!this.currentModel) return null;
+    const exportRoot = new THREE.Group();
+    exportRoot.name = this.currentModel.group.name || 'SteelModel';
+    this.modelPivot.updateMatrixWorld(true);
+
+    const colorHex =
+      this.overlayStyle === 'magenta'
+        ? 0xff2e93
+        : this.overlayStyle === 'wireframe'
+          ? 0x38bdf8
+          : this.overlayStyle === 'original'
+            ? 0x64748b
+            : 0x00e676;
+
+    const arMat = new THREE.MeshStandardMaterial({
+      color: colorHex,
+      roughness: 0.45,
+      metalness: 0.2,
+      transparent: this.opacity < 0.98,
+      opacity: this.opacity,
+    });
+
+    this.currentModel.group.traverse((obj) => {
+      if (!obj.isMesh || obj.userData.isEdgeOverlay || !obj.visible) return;
+      const cloned = new THREE.Mesh(obj.geometry, arMat);
+      obj.updateMatrixWorld(true);
+      cloned.applyMatrix4(obj.matrixWorld);
+      exportRoot.add(cloned);
+    });
+
+    const exporter = new USDZExporter();
+    const arraybuffer = await exporter.parseAsync(exportRoot);
+    arMat.dispose();
+    return new Blob([arraybuffer], { type: 'model/vnd.usdz+zip' });
   }
 
   // ===== KANIT FOTOĞRAFI (KAMERA + 3B AR + DAMGA) =====

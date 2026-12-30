@@ -162,16 +162,22 @@
 
             <div class="ar-launch-grid">
               <button id="btn-start-webxr" class="btn btn-ar-primary" disabled>
-                <span>ARCore (WebXR) Başlat</span>
+                <span>ARCore / Depth</span>
                 <small id="webxr-support-hint">Kontrol ediliyor...</small>
               </button>
-              <button id="btn-start-camera" class="btn btn-ar-secondary" disabled>
-                <span>Canlı Kamera AR</span>
-                <small>iOS / Android Evrensel</small>
+              <button id="btn-start-ios-lidar" class="btn btn-ar-secondary" disabled>
+                <span>iOS ARKit (LiDAR)</span>
+                <small>iPhone / iPad Safari</small>
               </button>
-              <button id="btn-start-aruco" class="btn btn-ar-accent" disabled>
-                <span>ArUco Otomatik Snap</span>
-                <small>Etiket #0 (100 mm)</small>
+              <button id="btn-start-camera" class="btn btn-ar-accent" disabled>
+                <span>Canlı Kamera</span>
+                <small>ArUco / Manuel</small>
+              </button>
+            </div>
+
+            <div class="row-between" style="margin-top:2px">
+              <button id="btn-start-aruco" class="btn btn-sm btn-secondary" style="flex:1" disabled>
+                ArUco Otomatik Snap (Etiket #0)
               </button>
             </div>
 

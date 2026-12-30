@@ -48,6 +48,7 @@ const els = {
   btnClearRefs: $('btn-clear-refs'),
   btnStartWebxr: $('btn-start-webxr'),
   webxrSupportHint: $('webxr-support-hint'),
+  btnStartIosLidar: $('btn-start-ios-lidar'),
   btnStartCamera: $('btn-start-camera'),
   btnStartAruco: $('btn-start-aruco'),
   arucoControls: $('aruco-controls'),
@@ -114,7 +115,8 @@ function updateUI(state) {
     ? `Seçiliyor... (${state.modelRefCount}/${state.maxRefPoints})`
     : `Nokta Seç (${state.modelRefCount}/${state.maxRefPoints})`;
 
-  els.btnStartWebxr.disabled = !hasModel || (!hasNativeARCore() && (!webxrSupported || state.modelRefCount < 2));
+  els.btnStartWebxr.disabled = !hasModel || (!hasNativeARCore() && !webxrSupported);
+  if (els.btnStartIosLidar) els.btnStartIosLidar.disabled = !hasModel;
   els.btnStartCamera.disabled = !hasModel;
   els.btnStartAruco.disabled = !hasModel;
   els.btnExitAr.classList.toggle('hidden', state.mode === 'setup');
@@ -130,7 +132,10 @@ function updateUI(state) {
   // WebXR Nokta İşaretle butonu
   const showXrBtn = state.mode === 'webxr' && !state.isAligned;
   els.btnXrPlace.classList.toggle('hidden', !showXrBtn);
-  els.xrPlaceLabel.textContent = `W${state.worldRefCount + 1}/${state.modelRefCount}`;
+  els.xrPlaceLabel.textContent =
+    state.modelRefCount >= 2
+      ? `W${state.worldRefCount + 1}/${state.modelRefCount}`
+      : '1-Tık Yerleştir';
 
   // Yönlendirme Bandı Metni
   if (!hasModel) {
@@ -601,6 +606,35 @@ els.btnXrPlace.addEventListener('click', () => {
     showToast('Önce kamerayı yüzeye doğrultup yeşil halkanın görünmesini bekleyin.', 'info');
   }
 });
+
+// iPhone / iPad Safari: Native Apple ARKit + LiDAR (AR Quick Look .USDZ)
+if (els.btnStartIosLidar) {
+  els.btnStartIosLidar.addEventListener('click', async () => {
+    setLoading(true, 'Apple ARKit (LiDAR) hazırlanıyor...', '1:1 ölçekli USDZ üretiliyor...');
+    try {
+      const usdzBlob = await engine.exportActiveUsdzBlob();
+      if (!usdzBlob) throw new Error('USDZ oluşturulamadı.');
+      const url = URL.createObjectURL(usdzBlob);
+      const a = document.createElement('a');
+      a.setAttribute('rel', 'ar');
+      a.setAttribute('href', url);
+      a.setAttribute('download', `${lastLoadedModelName || 'NanoMetal'}.usdz`);
+      const img = document.createElement('img');
+      img.width = 1;
+      img.height = 1;
+      a.appendChild(img);
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      showToast('Apple ARKit (LiDAR) başlatıldı — gerçek 1:1 ölçekte yerleştirebilirsiniz.', 'success');
+    } catch (err) {
+      showToast(`ARKit USDZ hatası: ${err instanceof Error ? err.message : err}`, 'error');
+    } finally {
+      setLoading(false);
+    }
+  });
+}
 
 els.btnStartCamera.addEventListener('click', async () => {
   try {
