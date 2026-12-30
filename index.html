@@ -3,97 +3,250 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <meta name="theme-color" content="#090d14" />
-    <title>Nano Metal — LiDAR / Derinlik Testi</title>
-    <style>
-      * { box-sizing: border-box; }
-      html, body {
-        margin: 0; padding: 0; width: 100%; height: 100%; height: 100dvh;
-        background: #090d14; color: #f1f5f9;
-        font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
-        overflow: hidden;
-      }
-      .wrap {
-        position: fixed; inset: 0; z-index: 10;
-        display: flex; flex-direction: column; justify-content: space-between;
-        padding: max(16px, env(safe-area-inset-top)) 14px max(20px, env(safe-area-inset-bottom));
-        pointer-events: none;
-      }
-      .card {
-        background: rgba(15, 23, 42, 0.88);
-        border: 1px solid rgba(0, 255, 136, 0.35);
-        border-radius: 14px;
-        padding: 14px;
-        backdrop-filter: blur(10px);
-        pointer-events: auto;
-      }
-      h1 { margin: 0 0 8px; font-size: 16px; color: #00ff88; }
-      .diag { font-size: 12.5px; line-height: 1.65; color: #cbd5e1; }
-      .ok { color: #4ade80; font-weight: 700; }
-      .no { color: #f87171; font-weight: 700; }
-      .warn { color: #fbbf24; font-weight: 700; }
-      .dist-readout {
-        margin-top: 10px; padding: 10px; border-radius: 10px;
-        background: rgba(0, 255, 136, 0.12); border: 1px solid #00ff88;
-        font-size: 20px; font-weight: 800; text-align: center; color: #00ff88;
-      }
-      .btns { display: flex; flex-direction: column; gap: 10px; pointer-events: auto; }
-      .btn {
-        width: 100%; padding: 14px 16px; border-radius: 12px; border: none;
-        font-size: 14px; font-weight: 800; cursor: pointer; text-align: center;
-        text-decoration: none; display: block;
-      }
-      .btn-ios { background: #2563eb; color: #fff; }
-      .btn-xr { background: #10b981; color: #052e16; }
-      .btn-stop { background: #dc2626; color: #fff; display: none; }
-      .btn:disabled { opacity: 0.4; }
-      #depth-canvas {
-        position: fixed; inset: 0; width: 100%; height: 100%;
-        object-fit: cover; z-index: 1; background: #090d14;
-      }
-      #gl-canvas {
-        position: fixed; inset: 0; width: 100%; height: 100%;
-        z-index: 0; opacity: 0.01; pointer-events: none;
-      }
-      .crosshair {
-        position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
-        width: 28px; height: 28px; border: 2px solid #00ff88; border-radius: 50%;
-        z-index: 8; pointer-events: none; display: none;
-      }
-      .crosshair::after {
-        content: ''; position: absolute; left: 50%; top: 50%;
-        width: 4px; height: 4px; background: #fff; border-radius: 50%;
-        transform: translate(-50%, -50%);
-      }
-      .note { font-size: 11px; color: #94a3b8; margin-top: 8px; line-height: 1.4; }
-    </style>
+    <meta name="theme-color" content="#0f141d" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Nano Metal AR" />
+    <title>Nano Metal AR QC — Çelik İmalat AR Kontrol</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/png" href="./nano-metal-logo.png" />
+    <link rel="apple-touch-icon" href="./nano-metal-logo.png" />
+    <link rel="stylesheet" href="/src/style.css" />
+    <!-- ArUco & POSIT 6DoF (js-aruco2) -->
+    <script src="./vendor/aruco/cv.js"></script>
+    <script src="./vendor/aruco/aruco.js"></script>
+    <script src="./vendor/aruco/svd.js"></script>
+    <script src="./vendor/aruco/posit1.js"></script>
   </head>
   <body>
-    <canvas id="gl-canvas"></canvas>
-    <canvas id="depth-canvas"></canvas>
-    <div id="crosshair" class="crosshair"></div>
+    <div id="ar-overlay-root" class="app-shell">
+      <!-- Canlı Kamera Video Katmanı (Arka Plan) -->
+      <video id="camera-video" class="camera-video hidden" playsinline autoplay muted></video>
 
-    <div id="xr-overlay" class="wrap">
-      <div class="card">
-        <h1>LiDAR / Derinlik Sensörü Testi</h1>
-        <div id="diag" class="diag">Cihaz sensörleri kontrol ediliyor...</div>
-        <div id="dist-readout" class="dist-readout">Mesafe: — mm</div>
-        <div class="note">
-          <strong>Not:</strong> iPhone/iPad Safari güvenlik gereği ham LiDAR derinlik haritasını HTML'e vermez; sadece <em>Apple ARKit Quick Look (.USDZ)</em> içinde LiDAR çalışır. Android Chrome ise WebXR Depth haritasını doğrudan ekrana çizer.
+      <!-- 3B WebGL / WebXR Katmanı -->
+      <div id="viewport" class="viewport"></div>
+
+      <!-- Üst HUD Çubuğu -->
+      <header class="topbar">
+        <div class="brand">
+          <img src="./nano-metal-logo.png" alt="Nano Metal" class="brand-logo" />
+          <div class="brand-info">
+            <span class="brand-title">Nano Metal AR QC</span>
+            <span id="model-badge" class="model-badge">Model yok</span>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <input type="file" id="file-input" hidden />
+          <button id="btn-open-file" class="btn btn-primary" title="Tekla .ZIP paketi veya .IFC / .STEP dosyası aç">Proje / ZIP Aç</button>
+          <button id="btn-project-list" class="btn btn-secondary hidden" title="Projedeki Asemble ve Part poz listesini aç">Pozlar</button>
+          <button id="btn-load-steel" class="btn btn-secondary" title="Örnek Tekla Asemble/Part proje paketini aç">Örnek Proje</button>
+          <button id="btn-aruco-svg" class="btn btn-secondary" title="Yazdırılabilir 100x100 mm ArUco etiketi indir">Etiket</button>
+          <button id="btn-exit-ar" class="btn btn-danger hidden">AR Kapat</button>
+        </div>
+      </header>
+
+      <!-- Tekla Document Manager Tarzı Proje / Poz Tarayıcı -->
+      <aside id="project-drawer" class="project-drawer hidden">
+        <div class="drawer-header">
+          <div>
+            <strong id="project-title">Tekla Document Manager</strong>
+            <div id="project-progress" class="project-progress">0 / 0 kontrol edildi</div>
+          </div>
+          <div class="row-gap">
+            <button id="btn-export-qc-csv" class="btn btn-sm btn-secondary" title="Kontrol listesini Excel/CSV olarak indir">CSV</button>
+            <button id="btn-close-drawer" class="btn btn-sm btn-secondary">✕</button>
+          </div>
+        </div>
+
+        <div class="drawer-filters">
+          <!-- Tekla Tip Kategorileri (Canlı Sayılarla) -->
+          <div class="dm-cat-bar">
+            <button class="dm-pill active" data-poz-cat="all">Tümü <span id="cnt-all">0</span></button>
+            <button class="dm-pill" data-poz-cat="assembly">Asemble <span id="cnt-assembly">0</span></button>
+            <button class="dm-pill" data-poz-cat="part">Part <span id="cnt-part">0</span></button>
+          </div>
+
+          <!-- Durum Filtreleri -->
+          <div class="dm-status-bar">
+            <button class="dm-status-btn active" data-poz-status="all">Tüm Durum</button>
+            <button class="dm-status-btn" data-poz-status="pending">Bekleyen</button>
+            <button class="dm-status-btn" data-poz-status="ok">✓ Uygun</button>
+            <button class="dm-status-btn" data-poz-status="nok">✕ Hatalı</button>
+          </div>
+
+          <!-- Tekla Wildcard Arama (K*, PL15*, Rev2 vb.) -->
+          <div class="dm-search-row">
+            <input
+              type="text"
+              id="poz-search"
+              class="qc-input"
+              placeholder="Tekla ara: K*, PL15*, Rev1, kolon..."
+            />
+            <button id="btn-clear-search" class="btn btn-sm btn-secondary hidden" title="Aramayı temizle">✕</button>
+          </div>
+
+          <!-- Gruplama & Sıralama -->
+          <div class="dm-controls-row">
+            <label class="dm-select-wrap">
+              <span>Grupla:</span>
+              <select id="sel-group-by" class="dm-select">
+                <option value="prefix" selected>Önek (K, B, PL15)</option>
+                <option value="folder">Klasör</option>
+                <option value="category">Tip (Asemble/Part)</option>
+                <option value="status">Kontrol Durumu</option>
+                <option value="none">Gruplama Yok</option>
+              </select>
+            </label>
+            <label class="dm-select-wrap">
+              <span>Sırala:</span>
+              <select id="sel-sort-by" class="dm-select">
+                <option value="name-asc" selected>Poz (A→Z)</option>
+                <option value="name-desc">Poz (Z→A)</option>
+                <option value="status">Durum</option>
+                <option value="rev">Revizyon</option>
+                <option value="size">Boyut</option>
+              </select>
+            </label>
+          </div>
+
+          <label class="auto-ar-toggle">
+            <input type="checkbox" id="chk-auto-ar" checked />
+            <span>Poz seçilince AR kamerayı & oto eşleşmeyi otomatik başlat</span>
+          </label>
+        </div>
+
+        <div id="poz-list" class="poz-list"></div>
+      </aside>
+
+      <!-- Durum / Yönlendirme Bandı -->
+      <div id="guide-banner" class="guide-banner">
+        <span id="guide-text">Başlamak için bir IFC / STEP / GLB modeli açın veya "Örnek Çelik" yükleyin.</span>
+      </div>
+
+      <!-- WebXR Dünya Noktası İşaretleme Büyük Başparmak Butonu -->
+      <button id="btn-xr-place" class="xr-place-btn hidden">
+        ◎ Noktayı İşaretle (<span id="xr-place-label">W1</span>)
+      </button>
+
+      <!-- Yükleniyor Göstergesi -->
+      <div id="loading-overlay" class="loading-overlay hidden">
+        <div class="loading-card">
+          <div class="spinner"></div>
+          <div id="loading-title" class="loading-title">Yükleniyor...</div>
+          <div id="loading-detail" class="loading-detail">Lütfen bekleyin</div>
         </div>
       </div>
 
-      <div class="btns">
-        <button id="btn-xr-depth" class="btn btn-xr" disabled>
-          ▶ Canlı LiDAR / Derinlik Haritası (WebXR Depth)
-        </button>
-        <button id="btn-ios-lidar" class="btn btn-ios">
-          ▶ iOS Apple LiDAR Testi (50×50 cm 1:1 Kutu .USDZ)
-        </button>
-        <button id="btn-stop" class="btn btn-stop">■ Testi Durdur</button>
-      </div>
+      <!-- Alt Kontrol Paneli (Sekmeli) -->
+      <section id="control-dock" class="control-dock">
+        <div class="dock-tabs">
+          <button class="dock-tab active" data-tab="align">1. Hizala (Snap)</button>
+          <button class="dock-tab" data-tab="scan">2. Tarama (X-Ray)</button>
+          <button class="dock-tab" data-tab="qc">3. Rapor (QC)</button>
+          <button id="btn-dock-toggle" class="dock-collapse" title="Paneli küçült / aç">▾</button>
+        </div>
+
+        <div id="dock-body" class="dock-body">
+          <!-- Sekme 1: Hizalama -->
+          <div class="tab-pane active" data-pane="align">
+            <div class="row-between">
+              <div class="segmented">
+                <button class="seg-btn active" data-ref-count="2">2 Nokta</button>
+                <button class="seg-btn" data-ref-count="3">3 Nokta</button>
+              </div>
+              <div class="row-gap">
+                <button id="btn-pick-refs" class="btn btn-sm btn-accent" disabled>Nokta Seç (0/2)</button>
+                <button id="btn-clear-refs" class="btn btn-sm btn-secondary" disabled>Temizle</button>
+              </div>
+            </div>
+
+            <div class="ar-launch-grid">
+              <button id="btn-start-webxr" class="btn btn-ar-primary" disabled>
+                <span>ARCore / Depth</span>
+                <small id="webxr-support-hint">Kontrol ediliyor...</small>
+              </button>
+              <button id="btn-start-ios-lidar" class="btn btn-ar-secondary" disabled>
+                <span>iOS ARKit (LiDAR)</span>
+                <small>iPhone / iPad Safari</small>
+              </button>
+              <button id="btn-start-camera" class="btn btn-ar-accent" disabled>
+                <span>Canlı Kamera</span>
+                <small>ArUco / Manuel</small>
+              </button>
+            </div>
+
+            <div class="row-between" style="margin-top:2px">
+              <button id="btn-start-aruco" class="btn btn-sm btn-secondary" style="flex:1" disabled>
+                ArUco Otomatik Snap (Etiket #0)
+              </button>
+            </div>
+
+            <div id="aruco-controls" class="row-between hidden">
+              <label class="inline-label">
+                Etiket (mm):
+                <input type="number" id="input-marker-mm" class="mini-input" value="100" min="30" max="400" step="10" />
+              </label>
+              <button id="btn-aruco-lock" class="btn btn-sm btn-secondary">Pozu Kilitle</button>
+            </div>
+          </div>
+
+          <!-- Sekme 2: Tarama / X-Ray / İnce Ayar -->
+          <div class="tab-pane" data-pane="scan">
+            <label class="slider-row">
+              <span>Şeffaflık</span>
+              <input type="range" id="slider-opacity" min="5" max="100" value="55" />
+              <span id="opacity-val">55%</span>
+            </label>
+
+            <div class="style-chips">
+              <button class="chip active" data-style="neon-green">Neon Yeşil</button>
+              <button class="chip" data-style="magenta">Magenta</button>
+              <button class="chip" data-style="wireframe">Tel Kafes</button>
+              <button class="chip" data-style="original">Orijinal</button>
+            </div>
+
+            <div class="nudge-box">
+              <div class="row-between">
+                <span class="nudge-title">Milimetrik İnce Ayar (<span id="nudge-readout">0, 0, 0 mm | 0°</span>)</span>
+                <div class="segmented">
+                  <button class="seg-btn active" data-nudge-step="1">1 mm</button>
+                  <button class="seg-btn" data-nudge-step="5">5 mm</button>
+                </div>
+              </div>
+              <div class="nudge-grid">
+                <button class="nudge-btn" data-nudge="x,-1">X −</button>
+                <button class="nudge-btn" data-nudge="x,1">X +</button>
+                <button class="nudge-btn" data-nudge="y,-1">Y −</button>
+                <button class="nudge-btn" data-nudge="y,1">Y +</button>
+                <button class="nudge-btn" data-nudge="z,-1">Z −</button>
+                <button class="nudge-btn" data-nudge="z,1">Z +</button>
+                <button class="nudge-btn" data-nudge="r,-0.5">⟲ −0.5°</button>
+                <button class="nudge-btn" data-nudge="r,0.5">⟳ +0.5°</button>
+                <button id="btn-nudge-reset" class="nudge-btn nudge-reset">Sıfırla</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sekme 3: QC Rapor & Kanıt Fotoğrafı -->
+          <div class="tab-pane" data-pane="qc">
+            <input
+              type="text"
+              id="qc-note"
+              class="qc-input"
+              placeholder="İmalat notu (ör. PL15 taban plakası 4xØ22 kontrol)..."
+            />
+            <div class="qc-buttons">
+              <button id="btn-qc-ok" class="btn btn-ok" disabled>✓ UYGUN — Fotoğraf Al</button>
+              <button id="btn-qc-nok" class="btn btn-nok" disabled>✕ HATALI — Fotoğraf Al</button>
+            </div>
+            <div id="qc-log" class="qc-log">Henüz kontrol kaydı alınmadı.</div>
+          </div>
+        </div>
+      </section>
+
+      <div id="toast-container" class="toast-container"></div>
     </div>
 
-    <script type="module" src="/src/lidar-test.js"></script>
+    <script type="module" src="/src/main.js"></script>
   </body>
 </html>
