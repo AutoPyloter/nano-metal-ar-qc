@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Nano Metal AR QC</string>
+    <string name="title_activity_main">Nano Metal AR QC</string>
+    <string name="package_name">com.nanometal.arqc</string>
+    <string name="custom_url_scheme">com.nanometal.arqc</string>
+</resources>

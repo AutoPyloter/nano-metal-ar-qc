@@ -2,7 +2,8 @@
 
 Çelik konstrüksiyon atölyelerinde imalat sonrası hızlı plaka, guşe ve cıvata deliği kontrolü için **WebXR (ARCore)**, **ArUco Otomatik 6DoF Snap** ve **2/3-Nokta 1:1 Rijit Hizalama** destekli açık kaynak AR kalite kontrol uygulaması.
 
-**Canlı Uygulama (HTTPS — WebXR & Mobil Kamera):** https://autopyloter.github.io/nano-metal-ar-qc/
+**Canlı Uygulama (HTTPS — WebXR & Mobil Kamera):** https://autopyloter.github.io/nano-metal-ar-qc/  
+**Android APK (Doğrudan İndir — Ayrı Uygulama):** [NanoMetalARQC.apk](https://github.com/AutoPyloter/nano-metal-ar-qc/releases/latest/download/NanoMetalARQC.apk)
 
 ## Atölye İş Akışı (Tekla `.ZIP` Paketi)
 1. Tekla'dan çıkan **Asemble** ve **Part** klasörlerindeki `.ifc` / `.glb` / `.step` modelleri ve eşleşen `.pdf` teknik paftaları tek bir **`.zip`** dosyası olarak paketlenir.

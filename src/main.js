@@ -680,3 +680,57 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
     navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
   });
 }
+
+// Android APK: WhatsApp / Dosyalar'dan gelen Tekla .ZIP veya .IFC/.GLB/.STEP dosyasını doğrudan aç
+let nativeFileLoading = false;
+async function checkNativeIncomingFile() {
+  const nativeBridge = window.NanoMetalNative;
+  if (!nativeBridge || nativeFileLoading) return;
+  if (!nativeBridge.hasPendingFile()) return;
+
+  nativeFileLoading = true;
+  try {
+    const fileName = nativeBridge.getPendingFileName() || 'proje.zip';
+    const totalSize = Number(nativeBridge.getPendingFileSize()) || 0;
+    if (totalSize <= 0) {
+      nativeBridge.clearPendingFile();
+      return;
+    }
+
+    setLoading(true, `${fileName} açılıyor...`, 'Dosya uygulamaya aktarılıyor...');
+    const bytes = new Uint8Array(totalSize);
+    const CHUNK_SIZE = 2 * 1024 * 1024;
+    let offset = 0;
+
+    while (offset < totalSize) {
+      const len = Math.min(CHUNK_SIZE, totalSize - offset);
+      const b64 = nativeBridge.readPendingFileChunk(offset, len);
+      if (!b64) break;
+      const bin = atob(b64);
+      for (let i = 0; i < bin.length; i++) {
+        bytes[offset + i] = bin.charCodeAt(i);
+      }
+      offset += bin.length;
+    }
+
+    nativeBridge.clearPendingFile();
+
+    if (fileName.toLowerCase().endsWith('.zip')) {
+      const proj = await loadTeklaProjectZip(bytes.buffer, fileName);
+      openProjectPackage(proj);
+      showToast(`${proj.projectName}: ${proj.items.length} poz yüklendi.`, 'success');
+    } else {
+      await loadFromBuffer(bytes.buffer, fileName);
+    }
+  } catch (err) {
+    showToast(`Gelen dosya açılamadı: ${err instanceof Error ? err.message : err}`, 'error');
+  } finally {
+    setLoading(false);
+    nativeFileLoading = false;
+  }
+}
+
+window.addEventListener('nanometal-native-file', () => {
+  checkNativeIncomingFile();
+});
+checkNativeIncomingFile();

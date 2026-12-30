@@ -1,0 +1,11 @@
+{
+  "appId": "com.nanometal.arqc",
+  "appName": "Nano Metal AR QC",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "backgroundColor": "#0f141d"
+  }
+}
